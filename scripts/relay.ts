@@ -15,6 +15,7 @@ import { scanSubagentsDir, readSubagentNewLines, newestSubagentMtime } from '../
 import { followSession } from '../extension/src/session-relocation'
 import { handlePermissionDetection } from '../extension/src/permission-detection'
 import { CodexSessionWatcher } from '../extension/src/codex-session-watcher'
+import { jobLabelFor } from './job-label'
 import {
   INACTIVITY_TIMEOUT_MS, SCAN_INTERVAL_MS, ACTIVE_SESSION_AGE_S, POLL_FALLBACK_MS,
   SESSION_ID_DISPLAY, SYSTEM_PROMPT_BASE_TOKENS, ORCHESTRATOR_NAME,
@@ -165,7 +166,8 @@ function resetInactivityTimer(sessionId: string) {
 }
 
 function watchSession(sessionId: string, filePath: string) {
-  const defaultLabel = `Session ${sessionId.slice(0, SESSION_ID_DISPLAY)}`
+  const jobLabel = jobLabelFor(filePath)
+  const defaultLabel = jobLabel ?? `Session ${sessionId.slice(0, SESSION_ID_DISPLAY)}`
   const session: WatchedSession = {
     sessionId, filePath,
     fileWatcher: null, pollTimer: null, fileSize: 0, fileTail: '',
@@ -180,7 +182,7 @@ function watchSession(sessionId: string, filePath: string) {
     spawnedSubagents: new Set(),
     inlineProgressAgents: new Set(),
     subagentsDirWatcher: null, subagentsDir: null,
-    label: defaultLabel, labelSet: false,
+    label: defaultLabel, labelSet: jobLabel !== null,   // a job label is final: the prompt's first line must not replace it
     model: null,
     modelDetectedAgents: new Map(),
     permissionTimer: null, permissionEmitted: false,

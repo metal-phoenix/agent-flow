@@ -38,6 +38,16 @@ describe('isAllowedRequestHost', () => {
     assert.equal(isAllowedRequestHost('attacker.example.com', 'agent-flow.example.com'), false)
     assert.equal(isAllowedRequestHost('attacker.example.com', ''), false)
   })
+
+  it('accepts any exact entry of a comma-separated allowedHost list, and nothing partial (27 Nov fix)', () => {
+    const list = '192.168.4.196:3001, agent-flow:3001'
+    assert.equal(isAllowedRequestHost('192.168.4.196:3001', list), true)
+    assert.equal(isAllowedRequestHost('agent-flow:3001', list), true)
+    assert.equal(isAllowedRequestHost('agent-flow:3002', list), false)
+    assert.equal(isAllowedRequestHost('flow:3001', list), false)
+    assert.equal(isAllowedRequestHost('192.168.4.196:3001,agent-flow:3001', list), false)
+    assert.equal(isAllowedRequestHost('attacker.example.com', ',,'), false)
+  })
 })
 
 describe('isAllowedHookRequest', () => {

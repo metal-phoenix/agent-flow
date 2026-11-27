@@ -200,7 +200,10 @@ export function createStatsWatcher(opts: StatsWatcherOptions): StatsWatcher {
     if (scanning || stopped) return
     scanning = true
     try { await scanOnce(state, opts.roots) }
-    catch { /* best-effort — next tick retries */ }
+    catch (err) {
+      // best-effort — next tick retries. Logged since 27 Nov 2026 (it used to fail silently).
+      console.error(`[stats] scan failed: ${err instanceof Error ? err.message : String(err)}`)
+    }
     finally { scanning = false }
   }
 

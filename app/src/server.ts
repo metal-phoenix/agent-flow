@@ -29,7 +29,26 @@ export async function startServer(options: ServerOptions) {
   // Builds /stats and /stats/flat in the background and caches the result —
   // the HTTP handler below only ever reads that cache, so a transcript root
   // with hundreds of large files can never make a stats request block.
-  const statsWatcher = createStatsWatcher({ roots: resolveTranscriptRoots(os.homedir()) })
+  const roots = resolveTranscriptRoots(os.homedir())
+  const statsWatcher = createStatsWatcher({ roots })
+  console.log(`Watching transcript roots: ${roots.join(', ')}`)
+
+  // 27 Nov 2026: one summary line a minute, always (not only with --verbose), so `docker logs agent-flow`
+  // shows the service is reading transcripts. Interval: AGENT_FLOW_LOG_SUMMARY_MS (default 60000; 0 = off).
+  const summaryMs = Number(process.env.AGENT_FLOW_LOG_SUMMARY_MS ?? 60_000)
+  if (Number.isFinite(summaryMs) && summaryMs > 0) {
+    const t = setInterval(() => {
+      try {
+        const { stats, warmingUp } = statsWatcher.getSnapshot(1)
+        const r = stats.running
+        console.log(`[summary] ${new Date().toISOString()} files=${statsWatcher.fileCount()} sessions_running=${r.sessions} `
+          + `helpers_running=${r.helpers} jobs=${r.jobs.join(',') || '-'} tokens_today=${stats.today.tokens}${warmingUp ? ' (warming up)' : ''}`)
+      } catch (err) {
+        console.error(`[summary] failed: ${err instanceof Error ? err.message : String(err)}`)
+      }
+    }, summaryMs)
+    t.unref?.()
+  }
 
   // Requests that don't match a loopback Host header, or the configured
   // AGENT_FLOW_ALLOWED_HOST (set when running behind a reverse proxy), are
@@ -54,9 +73,10 @@ export async function startServer(options: ServerOptions) {
     // transcript root size. `days` is clamped to whatever the watcher has
     // actually cached (AGENT_FLOW_STATS_WINDOW_DAYS, default 7); it can
     // narrow the response but can't widen it past what's been scanned.
-    if (req.method === 'GET' && req.url && (req.url === '/stats' || req.url.startsWith('/stats?') || req.url === '/stats/flat' || req.url.startsWith('/stats/flat?'))) {
+    // /api/stats and /api/stats/flat are aliases (27 Nov 2026): LifeOS's proxy defaults to /api/stats.
+    if (req.method === 'GET' && req.url && /^\/(api\/)?stats(\/flat)?(\?|$)/.test(req.url)) {
       try {
-        const u = new URL(req.url, 'http://localhost')
+        const u = new URL(req.url.replace(/^\/api\//, '/'), 'http://localhost')
         const days = Math.min(90, Math.max(1, Number(u.searchParams.get('days')) || 7))
         const { stats, warmingUp } = statsWatcher.getSnapshot(days)
         const body = u.pathname === '/stats/flat'

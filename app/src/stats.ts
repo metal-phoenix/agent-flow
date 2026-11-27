@@ -140,13 +140,25 @@ export interface DiscoveredFile { file: string; helper: boolean; job: string }
 /** Walk `<root>/<job>/*.jsonl` (main) and `<root>/<job>/<session>/subagents/*.jsonl`
  *  (helpers) across every root. Listing only — no stat/read, so this is cheap
  *  even on directories with hundreds of transcripts. */
+/** Readable job key for a project dir (27 Nov 2026). Builder job dirs are encoded cwds that differ per Bob:
+ *  Bob 1 `-work-job-862`, Bob 2 `-home-scott-builder-runner-work-job-866`. Both become `job-862` / `job-866`,
+ *  plus `@bob1` / `@bob2` when the root's folder name is `bobN` (AGENT_FLOW_ROOTS=/transcripts/bob1,...).
+ *  Dirs without a job number keep their dir name (plus the same suffix). */
+export function jobKey(dir: string, root: string): string {
+  const m = /(?:^|-)job-(\d+)(?:-|$)/.exec(dir)
+  const base = path.basename(root.replace(/[\\/]+$/, ''))
+  const where = /^bob\d+$/i.test(base) ? '@' + base.toLowerCase() : ''
+  return (m ? 'job-' + m[1] : dir) + where
+}
+
 export function discoverTranscriptFiles(roots: string[]): DiscoveredFile[] {
   const out: DiscoveredFile[] = []
   for (const root of roots) {
-    let jobs: string[] = []
-    try { jobs = fs.readdirSync(root) } catch { continue }
-    for (const job of jobs) {
-      const jobDir = path.join(root, job)
+    let dirs: string[] = []
+    try { dirs = fs.readdirSync(root) } catch { continue }
+    for (const dir of dirs) {
+      const jobDir = path.join(root, dir)
+      const job = jobKey(dir, root)
       for (const f of listJsonl(jobDir)) out.push({ file: f, helper: false, job })
       let sessions: string[] = []
       try { sessions = fs.readdirSync(jobDir, { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name) } catch { /* none */ }
@@ -179,13 +191,19 @@ export function aggregateStats(entries: AggregateEntry[], opts: AggregateOptions
 
   const helpers: HelperStat[] = []
   const byModel: Record<string, Bucket> = {}
-  const byJob: Record<string, Bucket & { running: number; byModel: Record<string, number> }> = {}
+  const byJob: Record<string, Bucket & { running: number; sessionsRunning: number; byModel: Record<string, number> }> = {}
+  const mainsRunning: { job: string; id: string }[] = []
   const byDay: Record<string, Bucket> = {}
 
   for (const { file, helper, job, mtimeMs, parsed: p } of entries) {
     const fam = modelFamily(p.model || 'unknown')
-    const running = helper && now - mtimeMs <= runMs
-    const j = (byJob[job] ??= { ...emptyBucket(), running: 0, byModel: {} })
+    const recent = now - mtimeMs <= runMs
+    const running = helper && recent
+    // 27 Nov 2026: a job's MAIN session counts as running too (it used to be helpers only, so a job with no
+    // helpers always showed as not running). "Running" = transcript written within runMs.
+    if (!helper && recent) mainsRunning.push({ job, id: path.basename(file, '.jsonl') })
+    const j = (byJob[job] ??= { ...emptyBucket(), running: 0, sessionsRunning: 0, byModel: {} })
+    if (!helper && recent) j.sessionsRunning++
     // Per-day cost/tool/token totals include main + helper activity within the window.
     for (const [day, d] of Object.entries(p.days)) {
       if (day < cutoffDay) continue
@@ -215,12 +233,16 @@ export function aggregateStats(entries: AggregateEntry[], opts: AggregateOptions
     costLabel: COST_LABEL,
     generatedAt: new Date(now).toISOString(),
     windowDays,
-    running: { helpers: running.length, byModel: runningByModel, jobs: [...new Set(running.map(h => h.job))] },
+    running: {
+      helpers: running.length, byModel: runningByModel,
+      sessions: mainsRunning.length,
+      jobs: [...new Set([...mainsRunning.map(m => m.job), ...running.map(h => h.job)])].sort(),
+    },
     today: { day: today, toolCalls: todayB.toolCalls, tokens: todayB.tokens, costUsd: round(todayB.cost) },
     total: { helpers: total.helpers, toolCalls: total.toolCalls, tokens: total.tokens, costUsd: round(total.cost) },
     byModel: Object.fromEntries(Object.entries(byModel).map(([k, v]) => [k, { ...v, cost: undefined, costUsd: round(v.cost) }])),
     byJob: Object.fromEntries(Object.entries(byJob).map(([k, v]) => [k, {
-      helpers: v.helpers, running: v.running, toolCalls: v.toolCalls, tokens: v.tokens, costUsd: round(v.cost),
+      helpers: v.helpers, running: v.running, sessionsRunning: v.sessionsRunning, toolCalls: v.toolCalls, tokens: v.tokens, costUsd: round(v.cost),
       costUsdByModel: Object.fromEntries(Object.entries(v.byModel).map(([m, c]) => [m, round(c)])),
     }])),
     byDay: Object.fromEntries(Object.entries(byDay).sort().map(([k, v]) => [k, { toolCalls: v.toolCalls, tokens: v.tokens, costUsd: round(v.cost) }])),
@@ -268,6 +290,10 @@ export function flattenStats(s: ReturnType<typeof computeStats>) {
     helpers_running_sonnet: s.running.byModel.sonnet ?? 0,
     helpers_running_haiku: s.running.byModel.haiku ?? 0,
     jobs_running: s.running.jobs.length,
+    sessions_running: s.running.sessions,
+    // running_agents = main sessions + helpers writing right now. The Builder's stuck-job watchdog
+    // (builder-svc app/stuck.py) reads this key; before 27 Nov there was no key it recognised.
+    running_agents: s.running.sessions + s.running.helpers,
     tool_calls_today: s.today.toolCalls,
     tokens_today: s.today.tokens,
     cost_today_usd: s.today.costUsd,

@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased (metal-phoenix fork — 2026-11-27, by hand)
+
+### What
+- `app/src/stats.ts`: main sessions count as running (was helpers only); new `running.sessions`, `byJob.*.sessionsRunning`, flat `sessions_running` and `running_agents`; `jobKey()` turns per-Bob dir names into `job-N@bobM`.
+- `scripts/job-label.ts` (NEW) + `scripts/relay.ts`: Builder sessions labelled `Job N · Bob M` instead of the prompt's first words.
+- `app/src/server.ts`: logs the transcript roots at start and a `[summary]` line every minute (`AGENT_FLOW_LOG_SUMMARY_MS`); `/api/stats` and `/api/stats/flat` aliases.
+- `app/src/stats-watcher.ts`: stats scan failures are logged instead of swallowed.
+- `extension/src/request-guard.ts`: `AGENT_FLOW_ALLOWED_HOST` accepts a comma-separated list (exact match per entry).
+- Tests: `app/src/stats.test.ts` (job keys, main-session running, flat keys), `scripts/job-label.test.ts` (NEW), `extension/test/request-guard.test.ts` (host list).
+- `README.md`: Stats endpoint section and allowed-host note.
+
+### Why
+Agent Flow showed no jobs running while four Builder jobs were running: none of them used helper sub-agents, and only helpers were counted. Jobs from Bob 1 and Bob 2 had unreadable, different keys, every session had the same label, and the log was silent, so none of this was visible. LifeOS's Agent Flow page was getting 403 because the allowed host had been narrowed to the LAN address.
+
+### Files
+app/src/stats.ts, app/src/stats-watcher.ts, app/src/server.ts, scripts/relay.ts, scripts/job-label.ts, extension/src/request-guard.ts, tests above, README.md, CHANGELOG.md.
+
 ## Unreleased (metal-phoenix fork — 2026-11-20, build job 424)
 
 ### What

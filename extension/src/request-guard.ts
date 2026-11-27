@@ -35,7 +35,10 @@ export function isLoopbackHost(host: string | undefined): boolean {
  */
 export function isAllowedRequestHost(host: string | undefined, allowedHost: string | undefined): boolean {
   if (isLoopbackHost(host)) return true
-  return typeof host === 'string' && typeof allowedHost === 'string' && allowedHost !== '' && host === allowedHost
+  if (typeof host !== 'string' || typeof allowedHost !== 'string') return false
+  // 27 Nov 2026: a comma-separated list is allowed (e.g. the LAN address plus the Docker service name LifeOS
+  // uses, `192.168.4.196:3001,agent-flow:3001`). Each entry still has to match the Host header exactly.
+  return allowedHost.split(',').map(h => h.trim()).filter(h => h !== '').includes(host)
 }
 
 /**
